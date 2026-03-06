@@ -1,102 +1,11 @@
-import 'dart:async';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:lottie/lottie.dart';
-import 'package:video_player/video_player.dart';
-import 'package:tourist_app/pages/laitlum_tester.dart';
-
-// Firestore collection mapping
-const Map<String, String> kPlaceToCollection = {
-  'LAITLUM': 'LAITLUM',
-  'SOHRA': 'SOHRA',
-  'DAWKI': 'DAWKI',
-  "Ward's Lake": 'WardsLake',
-};
-
-// LAITLUM rain sensor doc id
-const String kLaitlumRainDocId = 'raspberrypi';
-
-// Streams
-Stream<double?> getTemperatureStream(String placeName) {
-  final c = kPlaceToCollection[placeName];
-  if (c == null) return const Stream<double?>.empty();
-  return FirebaseFirestore.instance
-      .collection(c)
-      .orderBy('timestamp', descending: true)
-      .limit(1)
-      .snapshots()
-      .map((s) {
-    if (s.docs.isEmpty) return null;
-    final v = s.docs.first.data()['temperature'];
-    return (v is num) ? v.toDouble() : null;
-  });
-}
-
-Stream<String?> getWeatherStream(String placeName) {
-  final c = kPlaceToCollection[placeName];
-  if (c == null) return const Stream<String?>.empty();
-  return FirebaseFirestore.instance
-      .collection(c)
-      .orderBy('timestamp', descending: true)
-      .limit(1)
-      .snapshots()
-      .map((s) {
-    if (s.docs.isEmpty) return null;
-    final v = s.docs.first.data()['weather'];
-    return (v is String) ? v : null;
-  });
-}
-
-Stream<int?> getVisitorCountStream(String placeName) {
-  final c = kPlaceToCollection[placeName];
-  if (c == null) return const Stream<int?>.empty();
-  return FirebaseFirestore.instance
-      .collection(c)
-      .orderBy('timestamp', descending: true)
-      .limit(1)
-      .snapshots()
-      .map((s) {
-    if (s.docs.isEmpty) return null;
-    final data = s.docs.first.data();
-
-    for (final k in ['people_count_total', 'people_count', 'visitor_count', 'visitors']) {
-      final v = data[k];
-      if (v is num) return v.toInt();
-    }
-
-    final nested = data['people_counts'];
-    if (nested is Map<String, dynamic>) {
-      int sum = 0;
-      nested.forEach((_, v) {
-        if (v is num) sum += v.toInt();
-      });
-      return sum;
-    }
-    return null;
-  });
-}
-
-// LAITLUM: rain_detected boolean stream
-Stream<bool> getLaitlumRainDetectedStream() {
-  return FirebaseFirestore.instance
-      .collection('LAITLUM')
-      .doc(kLaitlumRainDocId)
-      .snapshots()
-      .map((d) {
-        final data = d.data();
-        if (data == null) return false; // default to sunny
-        final rd = data['rain_detected'];
-        if (rd is bool) return rd;
-        // Fallbacks if boolean missing
-        final weather = (data['weather'] as String?)?.toLowerCase();
-        final kind = (data['kind'] as String?)?.toLowerCase();
-        if (weather != null) return weather.contains('rain');
-        if (kind != null) return kind.contains('rain');
-        return false;
-      })
-      .distinct();
-}
+import 'package:google_fonts/google_fonts.dart';
+import 'package:tourist_app/pages/oak_detail.dart';
+import 'package:tourist_app/pages/laitlum_detail.dart';
+import 'package:tourist_app/pages/map.dart';
+import 'package:tourist_app/pages/clustered_map.dart';
+import 'package:tourist_app/pages/heatmap_map.dart';
+import '../widgets/smart_destination_card.dart';
 
 class Home extends StatefulWidget {
   const Home({super.key});
@@ -105,518 +14,335 @@ class Home extends StatefulWidget {
 }
 
 class _HomeState extends State<Home> {
-  final List<Map<String, String>> destinations = [
-    {"name": "LAITLUM", "image": "images/laitlum.jpg", "weather": "Sunny"},
-    {"name": "SOHRA", "image": "images/sohra.jpg", "weather": "Rainy"},
-    {"name": "DAWKI", "image": "images/dawki.jpg", "weather": "Sunny"},
-    {"name": "Ward's Lake", "image": "images/wards2.jpg", "weather": "Sunny"},
-  ];
+  late ScrollController _scrollController;
+  bool _isScrolled = false;
 
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  final Map<String, int?> _lastVisitorCount = {};
+  final List<String> _categories = ['All', 'Waterfalls', 'Canyons', 'Lakes', 'Treks'];
+  int _selectedCategoryIndex = 0;
 
-  // ------- LAITLUM video state -------
-  // REMOVE caching to keep only one decoder alive.
-  // final Map<String, VideoPlayerController> _laitlumCache = {};
-  VideoPlayerController? _laitlumController;
-  bool _laitlumReady = false;
-  String _laitlumState = 'sunny'; // 'sunny' | 'rainy'
-  bool _laitlumTransitioning = false;
-  String? _laitlumPending;
-  StreamSubscription<bool>? _laitlumSub;
-  Completer<void>? _laitlumTransitionCompleter;
-
-  // Reuse the boolean stream for both icon and video
-  late final Stream<bool> _laitlumRain$ = getLaitlumRainDetectedStream();
+  final List<Map<String, dynamic>> _destinations = [
+    {
+      'name': 'LAITKOR',
+      'display': 'The Oak',
+      'image': 'images/oak.jpg',
+      'category': 'Treks',
+      'carSensorId': 'raspberrypi',
+      'videos': {
+        'sunny': 'assets/videos/laitkor/laitkor_sunny.mp4',
+        'rainy': 'assets/videos/laitkor/laitkor_rainy.mp4',
+        'trans_s_r': 'assets/videos/laitkor/suntorain_trans.mp4',
+        'trans_r_s': 'assets/videos/laitkor/raintosun_trans.mp4',
+      }
+    },
+    {
+      'name': 'LAITLUM',
+      'display': 'Laitlum',
+      'image': 'images/laitlum.jpg',
+      'category': 'Canyons',
+      'carSensorId': 'laitlum_sensor',
+      'videos': {
+        'sunny': 'assets/videos/laitlum/laitlum_sunny.mp4',
+        'rainy': 'assets/videos/laitlum/laitlum_rainy.mp4',
+        'trans_s_r': 'assets/videos/laitlum/suntorain_trans.mp4',
+        'trans_r_s': 'assets/videos/laitlum/raintosun_trans.mp4',
+      }
+    },
+  ];
 
   @override
   void initState() {
     super.initState();
-
-    // Start with sunny loop (no preloading of other clips)
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _switchLaitlumLoop('sunny');
+    _scrollController = ScrollController();
+    _scrollController.addListener(() {
+      if (_scrollController.offset > 250 && !_isScrolled) {
+        setState(() => _isScrolled = true);
+      } else if (_scrollController.offset <= 250 && _isScrolled) {
+        setState(() => _isScrolled = false);
+      }
     });
-
-    _laitlumSub = _laitlumRain$.listen(
-      (isRaining) => _setLaitlumWeather(isRaining ? 'rainy' : 'sunny'),
-      onError: (e) => debugPrint('LAITLUM rain stream error: $e'),
-    );
   }
 
   @override
   void dispose() {
-    _laitlumSub?.cancel();
-    _laitlumController?.removeListener(_laitlumEndListener);
-    _laitlumController?.dispose();
-    // REMOVE cache disposal
-    // for (final c in _laitlumCache.values) { c.dispose(); }
-    // _laitlumCache.clear();
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
-  // -------- Laitlum helpers --------
-
-  // Create a fresh controller each time; dispose the previous one first
-  Future<void> _setLaitlumController(String asset, {required bool loop, bool restart = true}) async {
-    final old = _laitlumController;
-    _laitlumController = null;
-    _laitlumReady = false;
-    if (mounted) setState(() {}); // show fallback image while switching
-
-    // Fully dispose the old decoder to free emulator resources
-    try {
-      old?.removeListener(_laitlumEndListener);
-      await old?.dispose();
-    } catch (_) {}
-
-    final next = VideoPlayerController.asset(
-      asset,
-      videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true), // removed const
-    )..setLooping(loop)
-     ..setVolume(0);
-
-    try {
-      await next.initialize();
-      if (restart) await next.seekTo(Duration.zero);
-      if (!mounted) {
-        await next.dispose();
-        return;
-      }
-      setState(() {
-        _laitlumController = next;
-        _laitlumReady = true;
-      });
-      await next.play();
-    } catch (e, st) {
-      debugPrint('[LAITLUM] init/play failed for $asset: $e\n$st');
-      try { await next.dispose(); } catch (_) {}
-      if (mounted) setState(() => _laitlumReady = false);
-    }
+  List<Map<String, dynamic>> _filtered() {
+    final q = _searchQuery.toLowerCase();
+    final cat = _categories[_selectedCategoryIndex];
+    return _destinations.where((d) {
+      final mQ = q.isEmpty ||
+          (d['name'] as String).toLowerCase().contains(q) ||
+          (d['display'] as String).toLowerCase().contains(q);
+      final mCat = cat == 'All' || d['category'] == cat;
+      return mQ && mCat;
+    }).toList();
   }
 
-  Future<void> _switchLaitlumLoop(String weather) async {
-    _laitlumTransitioning = false;
-    _laitlumState = weather;
-    final asset = (weather == 'rainy')
-        ? 'assets/videos/laitlum/laitlum_rainy.mp4'
-        : 'assets/videos/laitlum/laitlum_sunny.mp4';
-    await _setLaitlumController(asset, loop: true);
-  }
-
-  Future<void> _playLaitlumTransition(String transitionAsset, {required String targetLoop}) async {
-    _laitlumTransitioning = true;
-    _laitlumPending = targetLoop;
-    _laitlumTransitionCompleter = Completer<void>();
-    await _setLaitlumController(transitionAsset, loop: false, restart: true);
-    _laitlumController?.addListener(_laitlumEndListener);
-    return _laitlumTransitionCompleter!.future;
-  }
-
-  Future<void> _setLaitlumWeather(String next) async {
-    final state = (next.toLowerCase().contains('rain')) ? 'rainy' : 'sunny';
-
-    // If already in a transition, just queue the target and exit to avoid races
-    if (_laitlumTransitioning) {
-      _laitlumPending = state;
-      debugPrint('[LAITLUM] queued while transitioning -> $state');
-      return;
-    }
-
-    if (state == _laitlumState) {
-      debugPrint('[LAITLUM] no change ($state)');
-      return;
-    }
-
-    final from = _laitlumState;
-    _laitlumState = state; // set early to prevent re-entry oscillations
-
-    debugPrint('[LAITLUM] $from -> $state');
-
-    if (from == 'sunny' && state == 'rainy') {
-      await _playLaitlumTransition('assets/videos/laitlum/suntorain_trans.mp4', targetLoop: 'rainy');
-    } else if (from == 'rainy' && state == 'sunny') {
-      await _playLaitlumTransition('assets/videos/laitlum/raintosun_trans.mp4', targetLoop: 'sunny');
-    } else {
-      await _switchLaitlumLoop(state);
-    }
-  }
-
-  void _laitlumEndListener() {
-    final c = _laitlumController;
-    if (c == null) return;
-    final v = c.value;
-    if (!v.isInitialized || v.duration == Duration.zero) return;
-
-    const epsilon = Duration(milliseconds: 300);
-    if (v.position >= v.duration - epsilon) {
-      c.removeListener(_laitlumEndListener);
-      if (mounted && _laitlumTransitioning) {
-        final target = _laitlumPending ?? _laitlumState;
-        debugPrint('[LAITLUM] transition end -> switch to loop: $target');
-        _laitlumPending = null;
-        _switchLaitlumLoop(target).whenComplete(() {
-          _laitlumTransitionCompleter?.complete();
-          _laitlumTransitionCompleter = null;
-        });
-      }
-    }
-  }
-
-  Widget _buildDestinationCard(Map<String, String> place) {
-    const double cardHeight = 260;
-    final name = place['name']!;
-    final imagePath = place['image']!;
-
-    final card = Card(
-      margin: const EdgeInsets.only(bottom: 20),
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        height: cardHeight,
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: (name == 'LAITLUM' && (_laitlumController?.value.isInitialized ?? false))
-                  ? _CoverVideo(controller: _laitlumController!)
-                  : Image.asset(imagePath, fit: BoxFit.cover),
-            ),
-            Positioned.fill(
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Colors.black.withOpacity(0.45)],
-                  ),
+  @override
+  Widget build(BuildContext context) {
+    final filtered = _filtered();
+    return Scaffold(
+      backgroundColor: const Color(0xFF0D0D0D),
+      body: CustomScrollView(
+        controller: _scrollController,
+        physics: const BouncingScrollPhysics(),
+        slivers: [
+          SliverAppBar(
+            expandedHeight: 320.0,
+            floating: false,
+            pinned: true,
+            backgroundColor: const Color(0xFF0D0D0D),
+            stretch: true,
+            centerTitle: true,
+            title: AnimatedOpacity(
+              duration: const Duration(milliseconds: 300),
+              opacity: _isScrolled ? 1.0 : 0.0,
+              child: Text(
+                'MegTourism',
+                style: GoogleFonts.playfairDisplay(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 22,
                 ),
               ),
             ),
-            Positioned.fill(
-              child: Padding(
-                padding: const EdgeInsets.all(15),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.start,
+            flexibleSpace: FlexibleSpaceBar(
+              collapseMode: CollapseMode.parallax,
+              background: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.asset('images/home2.jpg', fit: BoxFit.cover),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black12,
+                          Colors.black45,
+                          const Color(0xFF0D0D0D)
+                        ],
+                        stops: const [0.0, 0.6, 1.0],
+                      ),
+                    ),
+                  ),
+                  Align(
+                    alignment: const Alignment(0.0, 0.1),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
-                          child: Text(
-                            name,
-                            style: const TextStyle(
-                              fontSize: 30,
-                              fontFamily: 'Lato',
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            overflow: TextOverflow.ellipsis,
+                        Text(
+                          'MegTourism',
+                          style: GoogleFonts.playfairDisplay(
+                            color: Colors.white,
+                            fontSize: 45,
+                            fontWeight: FontWeight.bold,
+                            shadows: [
+                              Shadow(
+                                color: Colors.black.withOpacity(0.5),
+                                blurRadius: 15,
+                                offset: const Offset(0, 4),
+                              )
+                            ],
                           ),
                         ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            StreamBuilder<double?>(
-                              stream: getTemperatureStream(name),
-                              builder: (context, snap) {
-                                if (snap.connectionState == ConnectionState.waiting) {
-                                  return const Text(
-                                    '...',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 30,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  );
-                                }
-                                if (snap.hasError) {
-                                  return const Text(
-                                    '--',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 30,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  );
-                                }
-                                return Text(
-                                  '${snap.data?.toStringAsFixed(2) ?? "--"}°C',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 30,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                );
-                              },
-                            ),
-                            // Weather icon:
-                            // - LAITLUM: driven by rain_detected stream
-                            // - Others: generic weather stream
-                            if (name == 'LAITLUM')
-                              StreamBuilder<bool>(
-                                stream: _laitlumRain$,
-                                builder: (context, snap) {
-                                  final isRaining = snap.data ?? false;
-                                  final anim = isRaining
-                                      ? 'animations/ThunderStorm.json'
-                                      : 'animations/Sunny.json';
-                                  return Lottie.asset(
-                                    anim,
-                                    width: 40,
-                                    height: 40,
-                                    fit: BoxFit.cover,
-                                  );
-                                },
+                        Text(
+                          'ABODE OF CLOUDS',
+                          style: GoogleFonts.lato(
+                            color: Colors.white.withOpacity(0.9),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 3.5,
+                            shadows: [
+                              Shadow(
+                                color: Colors.black.withOpacity(0.8),
+                                blurRadius: 5,
+                                offset: const Offset(0, 2),
                               )
-                            else
-                              StreamBuilder<String?>(
-                                stream: getWeatherStream(name),
-                                builder: (context, snap) {
-                                  final weather = (snap.data ?? place['weather'] ?? '').toLowerCase();
-                                  String anim = 'animations/Sunny.json';
-                                  if (weather.contains('rain') || weather.contains('storm')) {
-                                    anim = 'animations/ThunderStorm.json';
-                                  } else if (weather.contains('cloud') ||
-                                      weather.contains('overcast') ||
-                                      weather.contains('wind')) {
-                                    anim = 'animations/Windy.json';
-                                  }
-                                  return Lottie.asset(
-                                    anim,
-                                    width: 40,
-                                    height: 40,
-                                    fit: BoxFit.cover,
-                                  );
-                                },
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ],
                     ),
-                    const Spacer(),
-                    Row(
-                      children: [
-                        const Icon(Icons.people, color: Colors.white, size: 20),
-                        const SizedBox(width: 6),
-                        StreamBuilder<int?>(
-                          stream: getVisitorCountStream(name),
-                          initialData: _lastVisitorCount[name],
-                          builder: (context, snap) {
-                            final latest = snap.data;
-                            if (latest != null) {
-                              _lastVisitorCount[name] = latest;
-                            }
-                            final cached = _lastVisitorCount[name];
-                            String display;
-                            if (cached != null) {
-                              display = 'Visitors today: $cached';
-                            } else if (snap.connectionState == ConnectionState.waiting) {
-                              display = 'Visitors today: ...';
-                            } else {
-                              display = 'Visitors today: --';
-                            }
-                            return Text(
-                              display,
-                              style: const TextStyle(color: Colors.white),
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                  ],
+                  ),
+                ],
+              ),
+            ),
+            leading: Padding(
+              padding: const EdgeInsets.only(left: 16.0),
+              child: _buildGlassIconButton(Icons.map, () => _openMapSelector(context)),
+            ),
+            actions: [
+              _buildGlassIconButton(Icons.person, () {}),
+              const SizedBox(width: 16),
+            ],
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _searchBar(),
+                  const SizedBox(height: 16),
+                  _categoryPills(),
+                  const SizedBox(height: 8),
+                  Text('Popular Destinations',
+                      style: GoogleFonts.lato(
+                        color: Colors.white.withOpacity(0.9),
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      )),
+                ],
+              ),
+            ),
+          ),
+          SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (c, i) {
+                final d = filtered[i];
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                  child: SmartDestinationCard(
+                    name: d['name'],
+                    display: d['display'],
+                    image: d['image'],
+                    carSensorId: d['carSensorId'],
+                    videos: Map<String, String>.from(d['videos']),
+                    onTap: () {
+                      if (d['name'] == 'LAITKOR') {
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const OakDetailPage()));
+                      } else {
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const LaitlumDetailPage()));
+                      }
+                    },
+                  ),
+                );
+              },
+              childCount: filtered.length,
+            ),
+          ),
+          const SliverPadding(padding: EdgeInsets.only(bottom: 60)),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchBar() {
+    return Container(
+      height: 50,
+      decoration: BoxDecoration(
+        color: const Color(0xFF262626).withOpacity(0.9),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: TextField(
+        controller: _searchController,
+        style: const TextStyle(color: Colors.white),
+        onChanged: (v) => setState(() => _searchQuery = v),
+        decoration: InputDecoration(
+          prefixIcon: const Icon(Icons.search, color: Colors.white54),
+          border: InputBorder.none,
+          hintText: 'Search destination...',
+          hintStyle: GoogleFonts.lato(color: Colors.white38),
+          contentPadding: const EdgeInsets.only(top: 14),
+        ),
+      ),
+    );
+  }
+
+  Widget _categoryPills() {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: List.generate(_categories.length, (i) {
+          final selected = i == _selectedCategoryIndex;
+          return GestureDetector(
+            onTap: () => setState(() => _selectedCategoryIndex = i),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              margin: const EdgeInsets.only(right: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              decoration: BoxDecoration(
+                color: selected ? Colors.white : const Color(0xFF2C2C2C),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: selected ? Colors.white : Colors.white24),
+              ),
+              child: Text(
+                _categories[i],
+                style: GoogleFonts.lato(
+                  color: selected ? Colors.black : Colors.white,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _buildGlassIconButton(IconData icon, VoidCallback onTap) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: Colors.black26,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white12),
+          ),
+          child: Icon(icon, color: Colors.white, size: 24),
+        ),
+      ),
+    );
+  }
+
+  void _openMapSelector(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E1E1E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 12),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+            ),
+            const SizedBox(height: 12),
+            ListTile(
+              leading: const Icon(Icons.map, color: Colors.white),
+              title: const Text('Standard Map', style: TextStyle(color: Colors.white)),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MapPage())),
+            ),
+            ListTile(
+              leading: const Icon(Icons.scatter_plot, color: Colors.white),
+              title: const Text('Clustered Map', style: TextStyle(color: Colors.white)),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ClusteredMarkersMapPage())),
+            ),
+            ListTile(
+              leading: const Icon(Icons.blur_on, color: Colors.white),
+              title: const Text('Heatmap', style: TextStyle(color: Colors.white)),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => HeatmapMapPage())),
+            ),
+            const SizedBox(height: 16),
           ],
         ),
       ),
-    );
-
-    // Keep tester page on tap for LAITLUM
-    if (name == 'LAITLUM') {
-      return InkWell(
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const LaitlumVideoTester()),
-          );
-        },
-        child: card,
-      );
-    }
-    return card;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    final screenHeight = MediaQuery.of(context).size.height;
-
-    final filtered = _searchQuery.isEmpty
-        ? destinations
-        : destinations
-            .where((p) => p['name']!.toLowerCase().contains(_searchQuery.toLowerCase()))
-            .toList();
-
-    return Scaffold(
-      body: Container(
-        color: Colors.black,
-        width: double.infinity,
-        height: double.infinity,
-        child: SingleChildScrollView(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: MediaQuery.of(context).size.height),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: screenWidth,
-                  height: screenHeight / 2.5,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final imageHeight = constraints.maxHeight;
-                      final imageWidth = constraints.maxWidth;
-                      return Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Image.asset(
-                            'images/home2.jpg',
-                            width: screenWidth,
-                            height: screenHeight / 2.5,
-                            fit: BoxFit.cover,
-                          ),
-                          Positioned(
-                            top: screenHeight * 0.053,
-                            left: screenHeight * 0.017,
-                            right: screenHeight * 0.017,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(20),
-                                    onTap: () {},
-                                    child: Container(
-                                      padding: const EdgeInsets.all(8),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black.withOpacity(0.7),
-                                        borderRadius: BorderRadius.circular(13),
-                                      ),
-                                      child: const Icon(Icons.map, color: Colors.white, size: 28),
-                                    ),
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withOpacity(0.7),
-                                    borderRadius: BorderRadius.circular(13),
-                                  ),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: Image.asset(
-                                      'images/user.png',
-                                      width: 24,
-                                      height: 24,
-                                      fit: BoxFit.cover,
-                                      color: Colors.white,
-                                      colorBlendMode: BlendMode.srcIn,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Positioned(
-                            bottom: imageHeight * 0.280,
-                            left: imageWidth * 0.05,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'MegTourism',
-                                  style: TextStyle(
-                                    fontSize: kIsWeb ? 48.0 : imageWidth * 0.130,
-                                    fontWeight: FontWeight.w500,
-                                    color: Colors.white,
-                                    fontFamily: 'Lato',
-                                  ),
-                                ),
-                                Text(
-                                  "A tourist's guide",
-                                  style: TextStyle(
-                                    fontSize: kIsWeb ? 20.0 : (imageWidth * 0.05).clamp(12.0, 24.0),
-                                    fontWeight: FontWeight.w400,
-                                    color: Colors.white,
-                                    fontFamily: 'Lato',
-                                    height: 1.0,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Positioned(
-                            bottom: -25,
-                            left: screenWidth * 0.08,
-                            right: screenWidth * 0.08,
-                            child: Material(
-                              elevation: 5,
-                              borderRadius: BorderRadius.circular(30),
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  border: Border.all(width: 1),
-                                  borderRadius: BorderRadius.circular(30),
-                                ),
-                                child: TextField(
-                                  controller: _searchController,
-                                  onChanged: (v) => setState(() => _searchQuery = v),
-                                  decoration: const InputDecoration(
-                                    border: InputBorder.none,
-                                    prefixIcon: Icon(Icons.search),
-                                    hintText: 'Search your destination',
-                                    hintStyle: TextStyle(color: Colors.grey, fontFamily: 'Lato'),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 40),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 15),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: filtered.map(_buildDestinationCard).toList(growable: false),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CoverVideo extends StatelessWidget {
-  final VideoPlayerController controller;
-  const _CoverVideo({required this.controller});
-
-  @override
-  Widget build(BuildContext context) {
-    return AspectRatio(
-      aspectRatio: controller.value.isInitialized ? controller.value.aspectRatio : 16 / 9,
-      child: VideoPlayer(controller),
     );
   }
 }

@@ -43,3 +43,33 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Flutter / Dart
+.dart_tool/
+.packages
+pubspec.lock
+/build/
+**/build/
+
+# Android build artifacts
+android/app/build/
+android/.gradle/
+android/app/debug/
+android/app/profile/
+android/app/release/
+
+# iOS
+ios/Pods/
+ios/Flutter/Flutter.framework
+ios/Flutter/App.framework
+
+# Generated
+*.log
+
+# IDE
+.idea/
+.vscode/
+
+# APK / AAB
+*.apk
+*.aab
