@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:rxdart/rxdart.dart';
 import 'package:tourist_app/pages/oak_detail.dart';
 import 'package:tourist_app/pages/laitlum_detail.dart';
 import 'package:tourist_app/pages/map.dart';
 import 'package:tourist_app/pages/clustered_map.dart';
 import 'package:tourist_app/pages/heatmap_map.dart';
-import '../widgets/smart_destination_card.dart';
+import '../services/pocketbase_service.dart';
+import '../widgets/weather_video_card.dart';
 
 class Home extends StatefulWidget {
   const Home({super.key});
@@ -19,7 +21,13 @@ class _HomeState extends State<Home> {
 
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  final List<String> _categories = ['All', 'Waterfalls', 'Canyons', 'Lakes', 'Treks'];
+  final List<String> _categories = [
+    'All',
+    'Waterfalls',
+    'Canyons',
+    'Lakes',
+    'Treks'
+  ];
   int _selectedCategoryIndex = 0;
 
   final List<Map<String, dynamic>> _destinations = [
@@ -122,10 +130,10 @@ class _HomeState extends State<Home> {
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        colors: [
+                        colors: const [
                           Colors.black12,
                           Colors.black45,
-                          const Color(0xFF0D0D0D)
+                          Color(0xFF0D0D0D),
                         ],
                         stops: const [0.0, 0.6, 1.0],
                       ),
@@ -144,7 +152,7 @@ class _HomeState extends State<Home> {
                             fontWeight: FontWeight.bold,
                             shadows: [
                               Shadow(
-                                color: Colors.black.withOpacity(0.5),
+                                color: Colors.black.withValues(alpha: 0.5),
                                 blurRadius: 15,
                                 offset: const Offset(0, 4),
                               )
@@ -154,13 +162,13 @@ class _HomeState extends State<Home> {
                         Text(
                           'ABODE OF CLOUDS',
                           style: GoogleFonts.lato(
-                            color: Colors.white.withOpacity(0.9),
+                            color: Colors.white.withValues(alpha: 0.9),
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
                             letterSpacing: 3.5,
                             shadows: [
                               Shadow(
-                                color: Colors.black.withOpacity(0.8),
+                                color: Colors.black.withValues(alpha: 0.8),
                                 blurRadius: 5,
                                 offset: const Offset(0, 2),
                               )
@@ -175,10 +183,18 @@ class _HomeState extends State<Home> {
             ),
             leading: Padding(
               padding: const EdgeInsets.only(left: 16.0),
-              child: _buildGlassIconButton(Icons.map, () => _openMapSelector(context)),
+              child: _buildGlassIconButton(
+                  Icons.map, () => _openMapSelector(context)),
             ),
             actions: [
-              _buildGlassIconButton(Icons.person, () {}),
+              _buildGlassIconButton(
+                Icons.person,
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const _ProfilePlaceholderPage()),
+                ),
+              ),
               const SizedBox(width: 16),
             ],
           ),
@@ -194,7 +210,7 @@ class _HomeState extends State<Home> {
                   const SizedBox(height: 8),
                   Text('Popular Destinations',
                       style: GoogleFonts.lato(
-                        color: Colors.white.withOpacity(0.9),
+                        color: Colors.white.withValues(alpha: 0.9),
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
                       )),
@@ -208,17 +224,28 @@ class _HomeState extends State<Home> {
                 final d = filtered[i];
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                  child: SmartDestinationCard(
+                  child: WeatherVideoCard(
                     name: d['name'],
                     display: d['display'],
-                    image: d['image'],
-                    carSensorId: d['carSensorId'],
                     videos: Map<String, String>.from(d['videos']),
+                    weatherStream: PocketBaseService.instance
+                        .weatherStream(d['name'])
+                        .debounceTime(const Duration(milliseconds: 500)),
+                    countStream: PocketBaseService.instance
+                        .countStream(d['name'])
+                        .debounceTime(const Duration(milliseconds: 250)),
+                    demoCycle: d['name'] == 'LAITLUM',
                     onTap: () {
                       if (d['name'] == 'LAITKOR') {
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => const OakDetailPage()));
+                        Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) => const OakDetailPage()));
                       } else {
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => const LaitlumDetailPage()));
+                        Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) => const LaitlumDetailPage()));
                       }
                     },
                   ),
@@ -237,7 +264,7 @@ class _HomeState extends State<Home> {
     return Container(
       height: 50,
       decoration: BoxDecoration(
-        color: const Color(0xFF262626).withOpacity(0.9),
+        color: const Color(0xFF262626).withValues(alpha: 0.9),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: Colors.white10),
       ),
@@ -271,7 +298,8 @@ class _HomeState extends State<Home> {
               decoration: BoxDecoration(
                 color: selected ? Colors.white : const Color(0xFF2C2C2C),
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: selected ? Colors.white : Colors.white24),
+                border:
+                    Border.all(color: selected ? Colors.white : Colors.white24),
               ),
               child: Text(
                 _categories[i],
@@ -321,27 +349,57 @@ class _HomeState extends State<Home> {
             Container(
               width: 40,
               height: 4,
-              decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+              decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2)),
             ),
             const SizedBox(height: 12),
             ListTile(
               leading: const Icon(Icons.map, color: Colors.white),
-              title: const Text('Standard Map', style: TextStyle(color: Colors.white)),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MapPage())),
+              title: const Text('Standard Map',
+                  style: TextStyle(color: Colors.white)),
+              onTap: () => Navigator.push(
+                  context, MaterialPageRoute(builder: (_) => const MapPage())),
             ),
             ListTile(
               leading: const Icon(Icons.scatter_plot, color: Colors.white),
-              title: const Text('Clustered Map', style: TextStyle(color: Colors.white)),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ClusteredMarkersMapPage())),
+              title: const Text('Clustered Map',
+                  style: TextStyle(color: Colors.white)),
+              onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const ClusteredMarkersMapPage())),
             ),
             ListTile(
               leading: const Icon(Icons.blur_on, color: Colors.white),
-              title: const Text('Heatmap', style: TextStyle(color: Colors.white)),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => HeatmapMapPage())),
+              title:
+                  const Text('Heatmap', style: TextStyle(color: Colors.white)),
+              onTap: () => Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => const HeatmapMapPage())),
             ),
             const SizedBox(height: 16),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _ProfilePlaceholderPage extends StatelessWidget {
+  const _ProfilePlaceholderPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        title: const Text('Profile'),
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+      ),
+      body: const Center(
+        child: Text('Profile coming soon',
+            style: TextStyle(color: Colors.white70)),
       ),
     );
   }

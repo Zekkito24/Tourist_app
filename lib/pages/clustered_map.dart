@@ -1,17 +1,16 @@
 import 'dart:async';
 import 'dart:ui' as ui;
-
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-// Removed google_maps_cluster_manager due to symbol conflicts; manual clustering implemented
+import 'package:rxdart/rxdart.dart';
+import '../services/pocketbase_service.dart';
 
 class ClusteredMarkersMapPage extends StatefulWidget {
   const ClusteredMarkersMapPage({super.key});
-
   @override
-  State<ClusteredMarkersMapPage> createState() => _ClusteredMarkersMapPageState();
+  State<ClusteredMarkersMapPage> createState() =>
+      _ClusteredMarkersMapPageState();
 }
 
 class PlaceItem {
@@ -25,38 +24,27 @@ class _ClusteredMarkersMapPageState extends State<ClusteredMarkersMapPage> {
   final Completer<GoogleMapController> _controller = Completer();
   String? _mapStyle;
 
-  // Core places and coords
   static const Map<String, LatLng> _places = {
     'LAITLUM': LatLng(25.44885, 91.90896),
     'SOHRA': LatLng(25.2841, 91.7308),
     'DAWKI': LatLng(25.2010, 92.0250),
-    // Add more places as needed
   };
 
-  // Firestore collection names (adjust to match your DB)
-  static const Map<String, String> _placeToCollection = {
-    'LAITLUM': 'LAITLUM',
-    'SOHRA': 'SOHRA',
-    'DAWKI': 'DAWKI',
-  };
-
-  // Live counts per place
   final Map<String, int> _counts = {
-    for (final k in _places.keys) k: 0,
+    for (final k in ['LAITLUM', 'SOHRA', 'DAWKI']) k: 0
   };
-
-  final List<StreamSubscription> _subs = [];
-
-  Set<Marker> _markers = <Marker>{};
+  final List<StreamSubscription<int>> _subs = [];
+  Set<Marker> _markers = {};
 
   static const CameraPosition _initialCamera = CameraPosition(
-    target: LatLng(25.5747, 91.8937), // Shillong
+    target: LatLng(25.5747, 91.8937),
     zoom: 9.8,
   );
 
   @override
   void initState() {
     super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _loadStyle();
     _listenCounts();
   }
@@ -66,60 +54,16 @@ class _ClusteredMarkersMapPageState extends State<ClusteredMarkersMapPage> {
     for (final s in _subs) {
       s.cancel();
     }
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
-  List<PlaceItem> _buildItems() => _places.entries
-      .map((e) => PlaceItem(name: e.key, position: e.value, count: _counts[e.key] ?? 0))
-      .toList();
-
-  Future<void> _loadStyle() async {
-    try {
-      final s = await rootBundle.loadString('assets/maps_styles.json');
-      _mapStyle = s;
-      if (_controller.isCompleted) {
-        final c = await _controller.future;
-        await c.setMapStyle(_mapStyle);
-      }
-    } catch (_) {}
-  }
-
   void _listenCounts() {
-    for (final entry in _placeToCollection.entries) {
-      final place = entry.key;
-      final col = entry.value;
-      final sub = FirebaseFirestore.instance
-          .collection(col)
-          .orderBy('timestamp', descending: true)
-          .limit(1)
-          .snapshots()
-          .listen((snap) {
-        int count = 0;
-        if (snap.docs.isNotEmpty) {
-          final data = snap.docs.first.data();
-          for (final k in const [
-            'people_count_total',
-            'people_count',
-            'visitor_count',
-            'visitors',
-          ]) {
-            final v = data[k];
-            if (v is num) {
-              count = v.toInt();
-              break;
-            }
-          }
-          if (count == 0) {
-            final nested = data['people_counts'];
-            if (nested is Map<String, dynamic>) {
-              int sum = 0;
-              nested.forEach((_, v) {
-                if (v is num) sum += v.toInt();
-              });
-              count = sum;
-            }
-          }
-        }
+    for (final place in _places.keys) {
+      final sub = PocketBaseService.instance
+          .countStream(place)
+          .debounceTime(const Duration(milliseconds: 250))
+          .listen((count) {
         _counts[place] = count;
         _rebuildMarkers();
       });
@@ -127,11 +71,24 @@ class _ClusteredMarkersMapPageState extends State<ClusteredMarkersMapPage> {
     }
   }
 
-  Color _colorForValue(int total) {
-    if (total <= 0) return Colors.green;
-    if (total < 20) return const Color(0xFF1E88E5); // blue
-    if (total < 50) return const Color(0xFF00ACC1); // teal
-    return const Color(0xFF2E7D32); // green for big cluster (similar to screenshot)
+  Future<void> _loadStyle() async {
+    try {
+      final s = await rootBundle.loadString('assets/maps_styles.json');
+      if (!mounted) return;
+      setState(() => _mapStyle = s);
+    } catch (_) {}
+  }
+
+  List<PlaceItem> _buildItems() => _places.entries
+      .map((e) =>
+          PlaceItem(name: e.key, position: e.value, count: _counts[e.key] ?? 0))
+      .toList();
+
+  Color _colorForValue(int v) {
+    if (v <= 0) return Colors.green;
+    if (v < 20) return const Color(0xFF1E88E5);
+    if (v < 50) return const Color(0xFF00ACC1);
+    return const Color(0xFF2E7D32);
   }
 
   Future<BitmapDescriptor> _buildCircleBadge({
@@ -142,36 +99,35 @@ class _ClusteredMarkersMapPageState extends State<ClusteredMarkersMapPage> {
     double fontSize = 22,
     FontWeight fontWeight = FontWeight.bold,
   }) async {
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
-    final radius = diameter / 2;
-    final center = Offset(radius, radius);
+    final rec = ui.PictureRecorder();
+    final canvas = Canvas(rec);
+    final r = diameter / 2;
+    final c = Offset(r, r);
+    canvas.drawCircle(c, r, Paint()..color = color);
+    canvas.drawCircle(
+      c,
+      r - 3,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4
+        ..color = Colors.white.withValues(alpha: 0.2),
+    );
 
-    final paint = Paint()..color = color;
-    canvas.drawCircle(center, radius, paint);
-
-    // Inner ring
-    final ringPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..color = Colors.white.withOpacity(0.2);
-    canvas.drawCircle(center, radius - 3, ringPaint);
-
-    // Text
     final tp = TextPainter(
       text: TextSpan(
         text: label,
-        style: TextStyle(color: textColor, fontSize: fontSize, fontWeight: fontWeight),
+        style: TextStyle(
+            color: textColor, fontSize: fontSize, fontWeight: fontWeight),
       ),
       textAlign: TextAlign.center,
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: diameter);
-    tp.paint(canvas, Offset(center.dx - tp.width / 2, center.dy - tp.height / 2));
+    tp.paint(canvas, Offset(c.dx - tp.width / 2, c.dy - tp.height / 2));
 
-    final picture = recorder.endRecording();
-    final img = await picture.toImage(diameter.toInt(), diameter.toInt());
+    final img =
+        await rec.endRecording().toImage(diameter.toInt(), diameter.toInt());
     final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
-    return BitmapDescriptor.fromBytes(bytes!.buffer.asUint8List());
+    return BitmapDescriptor.bytes(bytes!.buffer.asUint8List());
   }
 
   Future<void> _rebuildMarkers() async {
@@ -180,7 +136,6 @@ class _ClusteredMarkersMapPageState extends State<ClusteredMarkersMapPage> {
     final items = _buildItems();
     if (items.isEmpty) return;
 
-    // Compute screen positions
     final screenPoints = <PlaceItem, ScreenCoordinate>{};
     for (final it in items) {
       try {
@@ -188,19 +143,17 @@ class _ClusteredMarkersMapPageState extends State<ClusteredMarkersMapPage> {
       } catch (_) {}
     }
 
-    // Group by pixel distance
-  const threshold = 143; // px (30% increase over 110)
+    const threshold = 143;
     final clusters = <List<PlaceItem>>[];
     for (final it in items) {
       final p = screenPoints[it];
       if (p == null) continue;
       bool added = false;
       for (final group in clusters) {
-        final ref = group.first;
-        final pr = screenPoints[ref];
+        final pr = screenPoints[group.first];
         if (pr == null) continue;
-        final dx = (p.x - pr.x).abs();
-        final dy = (p.y - pr.y).abs();
+        final dx = p.x - pr.x;
+        final dy = p.y - pr.y;
         if (dx * dx + dy * dy <= threshold * threshold) {
           group.add(it);
           added = true;
@@ -210,29 +163,33 @@ class _ClusteredMarkersMapPageState extends State<ClusteredMarkersMapPage> {
       if (!added) clusters.add([it]);
     }
 
-    // Build markers per cluster
     final markers = <Marker>{};
-    int clusterId = 0;
+    int cid = 0;
     for (final group in clusters) {
-      int total = 0;
-      for (final it in group) total += it.count;
+      final total = group.fold(0, (s, it) => s + it.count);
       final isCluster = group.length > 1;
       final label = isCluster
-          ? (total >= 100 ? '100+' : '${total}+')
-          : (total <= 0 ? '0' : total.toString());
-      final color = _colorForValue(total);
+          ? (total >= 100 ? '100+' : '$total+')
+          : (total <= 0 ? '0' : '$total');
+
       final icon = await _buildCircleBadge(
         label: label,
-        color: color,
-        diameter: isCluster ? 120 : 100, // ~30% larger
-        fontSize: isCluster ? 38 : 34,   // ~30% larger
+        color: _colorForValue(total),
+        diameter: isCluster ? 120 : 100,
+        fontSize: isCluster ? 38 : 34,
       );
-      // Center position: average lat/lng of items (simple mean)
-      final lat = group.map((e) => e.position.latitude).reduce((a, b) => a + b) / group.length;
-      final lng = group.map((e) => e.position.longitude).reduce((a, b) => a + b) / group.length;
+
+      final lat =
+          group.map((e) => e.position.latitude).reduce((a, b) => a + b) /
+              group.length;
+      final lng =
+          group.map((e) => e.position.longitude).reduce((a, b) => a + b) /
+              group.length;
       final pos = LatLng(lat, lng);
+
       markers.add(Marker(
-        markerId: MarkerId(isCluster ? 'cluster_${clusterId++}' : 'place_${group.first.name}'),
+        markerId: MarkerId(
+            isCluster ? 'cluster_${cid++}' : 'place_${group.first.name}'),
         position: pos,
         icon: icon,
         anchor: const Offset(0.5, 0.5),
@@ -260,11 +217,9 @@ class _ClusteredMarkersMapPageState extends State<ClusteredMarkersMapPage> {
             mapType: MapType.normal,
             trafficEnabled: false,
             markers: _markers,
-            onMapCreated: (GoogleMapController controller) async {
-              if (!_controller.isCompleted) _controller.complete(controller);
-              final style = _mapStyle;
-              if (style != null) controller.setMapStyle(style);
-              // Seed initial markers
+            style: _mapStyle,
+            onMapCreated: (c) async {
+              if (!_controller.isCompleted) _controller.complete(c);
               _rebuildMarkers();
             },
             onCameraIdle: _rebuildMarkers,
@@ -276,19 +231,17 @@ class _ClusteredMarkersMapPageState extends State<ClusteredMarkersMapPage> {
             child: SafeArea(
               child: GestureDetector(
                 onTap: () {
-                  if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+                  if (Navigator.of(context).canPop())
+                    Navigator.of(context).pop();
                 },
                 child: Container(
                   decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.70),
+                    color: Colors.black.withValues(alpha: 0.70),
                     shape: BoxShape.circle,
                   ),
                   padding: const EdgeInsets.all(10),
-                  child: const Icon(
-                    Icons.arrow_back,
-                    color: Colors.white,
-                    size: 24,
-                  ),
+                  child: const Icon(Icons.arrow_back,
+                      color: Colors.white, size: 24),
                 ),
               ),
             ),

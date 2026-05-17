@@ -1,0 +1,76 @@
+Manual: Recover From Rebase Conflicts and Push to New Repo (Tourist_app)
+
+Overview
+- Goal: Keep local files, stop a failed rebase, restore Git LFS assets, and push to a new GitHub repo.
+- Key issues encountered:
+  1) Rebase conflicts (modify/delete)
+  2) Git LFS missing objects
+
+1) Identify current remotes
+- Purpose: Know where to fetch LFS objects and where to push.
+- Command:
+  git remote -v
+- Example result:
+  origin   https://github.com/Zekkito24/Tourist_app.git
+  upstream https://github.com/Hashu-17/tourist_app.git
+
+2) If rebase is stuck and you want your files back
+- Try to abort the rebase.
+- If abort fails due to untracked files, move them aside and retry.
+
+2.1) Attempt abort
+  git rebase --abort
+
+2.2) If abort fails due to untracked files
+- Move listed files to a backup folder, then retry abort.
+- Example (PowerShell):
+  mkdir ..\_rebase_backup
+  Move-Item -Force <path> ..\_rebase_backup\
+  git rebase --abort
+
+2.3) If abort fails due to LFS pointer errors
+- Disable LFS smudge and force abort:
+  $env:GIT_LFS_SKIP_SMUDGE="1"
+  git -c filter.lfs.required=false rebase --abort
+  Remove-Item Env:\GIT_LFS_SKIP_SMUDGE
+
+2.4) Restore moved files
+  robocopy ..\_rebase_backup . /E
+
+3) Restore LFS assets (fix binary file mismatches)
+- Purpose: Ensure large files are correctly checked out.
+  git lfs install --local
+  git lfs checkout
+
+4) Verify working state
+- Check status:
+  git status -sb
+
+5) Commit local changes (if you want to push them)
+  git add -A
+  git commit -m "Update assets and project files"
+
+6) Push to new repo
+- Ensure origin points to the new repo.
+  git remote set-url origin https://github.com/Zekkito24/Tourist_app.git
+
+- Push:
+  git push -u origin main
+
+7) If push fails due to missing LFS objects
+- Fetch LFS objects from upstream, then push to origin.
+  git lfs fetch --all upstream
+  git lfs checkout
+  git lfs push --all origin
+  git push -u origin main
+
+Notes and lessons
+- Rebase conflicts like "deleted in HEAD, modified in commit" require choosing to keep or delete files.
+- LFS errors happen if the local machine does not have the actual LFS file content.
+- Pushing requires all referenced LFS objects to be available and uploaded.
+
+Quick recovery checklist
+1) Abort rebase if needed.
+2) Restore files from backup if you moved any.
+3) Run git lfs checkout.
+4) Commit and push.

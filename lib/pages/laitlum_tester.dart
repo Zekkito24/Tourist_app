@@ -9,12 +9,13 @@ class LaitlumVideoTester extends StatefulWidget {
   State<LaitlumVideoTester> createState() => _LaitlumVideoTesterState();
 }
 
-class _LaitlumVideoTesterState extends State<LaitlumVideoTester> with TickerProviderStateMixin {
+class _LaitlumVideoTesterState extends State<LaitlumVideoTester>
+    with TickerProviderStateMixin {
   // Assets
-  static const String _sunnyLoop   = 'assets/videos/laitlum/laitlum_sunny.mp4';
-  static const String _rainyLoop   = 'assets/videos/laitlum/laitlum_rainy.mp4';
-  static const String _sunToRain   = 'assets/videos/laitlum/suntorain_trans.mp4';
-  static const String _rainToSun   = 'assets/videos/laitlum/raintosun_trans.mp4';
+  static const String _sunnyLoop = 'assets/videos/laitlum/laitlum_sunny.mp4';
+  static const String _rainyLoop = 'assets/videos/laitlum/laitlum_rainy.mp4';
+  static const String _sunToRain = 'assets/videos/laitlum/suntorain_trans.mp4';
+  static const String _rainToSun = 'assets/videos/laitlum/raintosun_trans.mp4';
 
   // Video state
   VideoPlayerController? _current;
@@ -58,12 +59,14 @@ class _LaitlumVideoTesterState extends State<LaitlumVideoTester> with TickerProv
 
   // -------------- Core helpers --------------
 
-  Future<VideoPlayerController> _createController(String asset, {required bool loop}) async {
+  Future<VideoPlayerController> _createController(String asset,
+      {required bool loop}) async {
     final c = VideoPlayerController.asset(
       asset,
       videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-    )..setLooping(loop)
-     ..setVolume(0);
+    )
+      ..setLooping(loop)
+      ..setVolume(0);
     await c.initialize();
     if (loop) {
       await c.seekTo(Duration.zero);
@@ -159,7 +162,8 @@ class _LaitlumVideoTesterState extends State<LaitlumVideoTester> with TickerProv
     await _setController(asset, loop: true);
   }
 
-  Future<void> _playTransition(String transitionAsset, {required String targetLoop}) async {
+  Future<void> _playTransition(String transitionAsset,
+      {required String targetLoop}) async {
     _transitioning = true;
     _pendingTarget = targetLoop;
 
@@ -246,7 +250,8 @@ class _LaitlumVideoTesterState extends State<LaitlumVideoTester> with TickerProv
                   Container(
                     color: Colors.black,
                     child: const Center(
-                      child: Text('Video fallback', style: TextStyle(color: Colors.white)),
+                      child: Text('Video fallback',
+                          style: TextStyle(color: Colors.white)),
                     ),
                   ),
 
@@ -292,11 +297,15 @@ class _LaitlumVideoTesterState extends State<LaitlumVideoTester> with TickerProv
                 child: const Text('Rainy loop'),
               ),
               ElevatedButton(
-                onPressed: _transitioning ? null : () => _playTransition(_sunToRain, targetLoop: 'rainy'),
+                onPressed: _transitioning
+                    ? null
+                    : () => _playTransition(_sunToRain, targetLoop: 'rainy'),
                 child: const Text('Sun → Rain'),
               ),
               ElevatedButton(
-                onPressed: _transitioning ? null : () => _playTransition(_rainToSun, targetLoop: 'sunny'),
+                onPressed: _transitioning
+                    ? null
+                    : () => _playTransition(_rainToSun, targetLoop: 'sunny'),
                 child: const Text('Rain → Sun'),
               ),
               ElevatedButton(
@@ -312,7 +321,7 @@ class _LaitlumVideoTesterState extends State<LaitlumVideoTester> with TickerProv
           const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Text(
+            child: const Text(
               'Tip: Keep Safe mode ON on emulator to avoid decoder errors (one controller at a time). '
               'For smoother visuals on a real device, turn Safe mode OFF to enable short crossfades.',
               style: const TextStyle(fontSize: 12, color: Colors.grey),
@@ -330,7 +339,8 @@ class _LaitlumVideoTesterState extends State<LaitlumVideoTester> with TickerProv
                 }
                 if (mounted) setState(() {});
               },
-              child: Icon(_current!.value.isPlaying ? Icons.pause : Icons.play_arrow),
+              child: Icon(
+                  _current!.value.isPlaying ? Icons.pause : Icons.play_arrow),
             )
           : null,
     );
